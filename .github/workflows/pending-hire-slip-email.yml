@@ -37,7 +37,7 @@ jobs:
           DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
           # --- SMTP (sender password is a Secret; the rest are fixed) ---
           SMTP_SERVER: smtp.gmail.com
-          SMTP_PORT: "587"
+          SMTP_PORT: "465"
           EMAIL_SENDER: tech@swiftroadlink.com
           EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
           # --- Recipients ---

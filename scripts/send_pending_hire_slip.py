@@ -397,13 +397,29 @@ def send_email(html: str, attachments: list[tuple[str, str]], subject: str) -> N
         )
 
     host = _env("SMTP_SERVER", "smtp.gmail.com")
-    port = int(_env("SMTP_PORT", "587"))
-    with smtplib.SMTP(host, port, timeout=30) as s:
-        s.ehlo()
-        s.starttls(context=ssl.create_default_context())
-        s.ehlo()
-        s.login(sender, _env("EMAIL_PASSWORD", required=True))
-        s.send_message(msg, from_addr=sender, to_addrs=to + cc)
+    port = int(_env("SMTP_PORT", "465"))
+    password = _env("EMAIL_PASSWORD", required=True).replace(" ", "")  # app passwords have no spaces
+    ctx = ssl.create_default_context()
+    try:
+        if port == 465:
+            with smtplib.SMTP_SSL(host, port, timeout=30, context=ctx) as s:
+                s.login(sender, password)
+                s.send_message(msg, from_addr=sender, to_addrs=to + cc)
+        else:
+            with smtplib.SMTP(host, port, timeout=30) as s:
+                s.ehlo()
+                s.starttls(context=ctx)
+                s.ehlo()
+                s.login(sender, password)
+                s.send_message(msg, from_addr=sender, to_addrs=to + cc)
+    except smtplib.SMTPAuthenticationError as e:
+        sys.exit(
+            f"SMTP AUTH REJECTED by {host}: {e.smtp_code} {e.smtp_error!r}\n"
+            "Fix: on tech@swiftroadlink.com enable 2-Step Verification and use a "
+            "valid 16-char Gmail App Password as EMAIL_PASSWORD."
+        )
+    except smtplib.SMTPException as e:
+        sys.exit(f"SMTP error talking to {host}:{port} — {type(e).__name__}: {e}")
     print(f"Email sent to {len(to)} To + {len(cc)} Cc recipient(s).")
 
 
