@@ -42,7 +42,7 @@ jobs:
           EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
           # --- Recipients ---
           EMAIL_TO: operations05@srlpl.in
-          EMAIL_CC: shyam.wadhwa@srlpl.in, ns@srlpl.in, rg@srlpl.in, finance01@srlpl.in, mis03@srlpl.in, mis@srlpl.in
+          EMAIL_CC: shyam.wadhwa@srlpl.in, ns@srlpl.in, rg@srlpl.in, mis03@srlpl.in, mis@srlpl.in
           # --- Behaviour: skip the email when there are 0 pending records ---
           SEND_WHEN_EMPTY: "false"
         run: python scripts/send_pending_hire_slip.py
