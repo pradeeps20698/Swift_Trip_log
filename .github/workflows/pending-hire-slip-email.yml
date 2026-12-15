@@ -1,0 +1,48 @@
+name: Pending Reports Email (CN Triplogs + Hire Slip)
+
+on:
+  schedule:
+    # 05:30 UTC = 11:00 AM IST, every Monday / Wednesday / Friday (days 1,3,5).
+    # To change the time, edit this cron (it is in UTC: IST = UTC + 5:30).
+    - cron: "30 5 * * 1,3,5"
+  workflow_dispatch: {}   # allows running it manually from the Actions tab
+
+concurrency:
+  group: pending-hire-slip-email
+  cancel-in-progress: false
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install --no-cache-dir "pandas>=2.0" "psycopg2-binary>=2.9"
+
+      - name: Send Pending reports (CN Triplogs + Hire Slip)
+        env:
+          # --- Database (GitHub Secrets) ---
+          DB_HOST: ${{ secrets.DB_HOST }}
+          DB_PORT: ${{ secrets.DB_PORT }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          DB_USER: ${{ secrets.DB_USER }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          # --- SMTP (sender password is a Secret; the rest are fixed) ---
+          SMTP_SERVER: smtp.gmail.com
+          SMTP_PORT: "587"
+          EMAIL_SENDER: tech@swiftroadlink.com
+          EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
+          # --- Recipients ---
+          EMAIL_TO: operations05@srlpl.in
+          EMAIL_CC: shyam.wadhwa@srlpl.in, ns@srlpl.in, rg@srlpl.in, finance01@srlpl.in, mis03@srlpl.in, mis@srlpl.in
+          # --- Behaviour: skip the email when there are 0 pending records ---
+          SEND_WHEN_EMPTY: "false"
+        run: python scripts/send_pending_hire_slip.py
