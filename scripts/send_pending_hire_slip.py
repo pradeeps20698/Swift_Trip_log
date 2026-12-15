@@ -380,7 +380,7 @@ def send_email(html: str, attachments: list[tuple[str, str]], subject: str) -> N
 
     msg = EmailMessage()
     msg["Subject"] = subject
-    msg["From"] = f"Swift Trip Log <{sender}>"
+    msg["From"] = f"Tech - Swift RoadLink <{sender}>"
     msg["To"] = ", ".join(to)
     if cc:
         msg["Cc"] = ", ".join(cc)
