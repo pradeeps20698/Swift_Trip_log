@@ -369,6 +369,9 @@ SETTLEMENT_COLS = ["loading_date", "tlhs_no", "vehicle_no", "driver_name",
                    "driver_code", "route", "trip_status", "party",
                    "unloading_date", "settlement_no"]
 
+# Trip Settlement Pending: only include trips loaded from this date onward.
+SETTLEMENT_FROM_DATE = "2026-04-01"
+
 
 def fetch_pending_settlement() -> pd.DataFrame:
     # unloading_date + 30 days < today  ==>  unloading_date < (today - 30)
@@ -381,6 +384,7 @@ def fetch_pending_settlement() -> pd.DataFrame:
           AND (settlement_no IS NULL OR TRIM(settlement_no::text) = '')
           AND unloading_date IS NOT NULL
           AND unloading_date::date < '{cutoff}'
+          AND loading_date::date >= '{SETTLEMENT_FROM_DATE}'
     """
     conn = _connect()
     try:
