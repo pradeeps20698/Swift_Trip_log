@@ -37,7 +37,7 @@ IST_LABEL = "IST"
 IST_OFFSET = timedelta(hours=5, minutes=30)
 
 # Pending Hire Slip: only include CN dates from here onward (inclusive).
-DEFAULT_FROM_DATE = "2026-04-01"
+DEFAULT_FROM_DATE = "2026-06-01"
 
 
 # --------------------------------------------------------------------------- #
