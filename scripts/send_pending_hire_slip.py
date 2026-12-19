@@ -2,7 +2,11 @@
 """Send the Pending reports (Hire Slip + CN Triplogs) by email.
 
 Standalone job (no Streamlit) intended to run from GitHub Actions on a
-schedule. It mirrors two dashboard tabs and sends BOTH in a single email:
+schedule. It sends THREE pending reports in a single email:
+  * Pending CN - Triplogs
+  * Pending Hire Slip
+  * Trip Settlement pending > 30 days after unloading
+Details below:
 
   * Pending Hire Slip  — from cn_data: Hire Vehicle rows whose hire slip
     (tl_no) is still blank, excluding Ranjeet Singh Logistics and TEST CNs,
@@ -23,6 +27,7 @@ Configuration (env vars / GitHub Secrets):
 """
 from __future__ import annotations
 
+import io
 import os
 import smtplib
 import ssl
@@ -358,20 +363,106 @@ def build_cn_section(df: pd.DataFrame) -> str:
 
 
 # --------------------------------------------------------------------------- #
+# Trip Settlement pending > 30 days after unloading (from swift_trip_log)
+# --------------------------------------------------------------------------- #
+SETTLEMENT_COLS = ["loading_date", "tlhs_no", "vehicle_no", "driver_name",
+                   "driver_code", "route", "trip_status", "party",
+                   "unloading_date", "settlement_no"]
+
+
+def fetch_pending_settlement() -> pd.DataFrame:
+    # unloading_date + 30 days < today  ==>  unloading_date < (today - 30)
+    cutoff = (now_ist().date() - timedelta(days=30)).strftime("%Y-%m-%d")
+    query = f"""
+        SELECT tlhs_no, loading_date, vehicle_no, driver_name, driver_code,
+               route, trip_status, party, unloading_date, settlement_no
+        FROM swift_trip_log
+        WHERE is_active = true
+          AND (settlement_no IS NULL OR TRIM(settlement_no::text) = '')
+          AND unloading_date IS NOT NULL
+          AND unloading_date::date < '{cutoff}'
+    """
+    conn = _connect()
+    try:
+        df = pd.read_sql_query(query, conn)
+    finally:
+        conn.close()
+    if not df.empty:
+        df["loading_date"] = pd.to_datetime(df["loading_date"], errors="coerce")
+        df["unloading_date"] = pd.to_datetime(df["unloading_date"], errors="coerce")
+    return df
+
+
+def build_settlement_excel(df: pd.DataFrame) -> bytes:
+    out = df[SETTLEMENT_COLS].copy().sort_values("loading_date")
+    out["loading_date"] = pd.to_datetime(out["loading_date"], errors="coerce").dt.strftime("%d-%b-%Y")
+    out["unloading_date"] = pd.to_datetime(out["unloading_date"], errors="coerce").dt.strftime("%d-%b-%Y")
+    out = out.rename(columns={
+        "loading_date": "Loading Date", "tlhs_no": "Trip No", "vehicle_no": "Vehicle No",
+        "driver_name": "Driver Name", "driver_code": "Driver Code", "route": "Route",
+        "trip_status": "Trip Status", "party": "Party", "unloading_date": "Unloading Date",
+        "settlement_no": "Settlement No",
+    })
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as writer:
+        out.to_excel(writer, index=False, sheet_name="Settlement Pending")
+        ws = writer.sheets["Settlement Pending"]
+        for col_cells in ws.columns:
+            width = max((len(str(c.value)) for c in col_cells if c.value is not None), default=10)
+            ws.column_dimensions[col_cells[0].column_letter].width = min(width + 2, 45)
+        ws.freeze_panes = "A2"
+    return buf.getvalue()
+
+
+def build_settlement_section(df: pd.DataFrame) -> str:
+    title = '<h2 style="margin:0 0 4px;">🧾 Trip Settlement Pending &gt; 30 days after Unloading</h2>'
+    if df.empty:
+        return title + '<p style="color:#15803d;font-weight:bold;">✅ No trips pending settlement beyond 30 days.</p>'
+    total = len(df)
+    tmp = df.copy()
+    tmp["Month"] = tmp["loading_date"].dt.to_period("M")
+    month_summary = (
+        tmp.groupby("Month").agg(Trips=("tlhs_no", "count"))
+        .reset_index().sort_values("Month", ascending=False)
+    )
+    cards = ""
+    for _, mr in month_summary.iterrows():
+        cards += (
+            f'<td style="background:#4c1d95;padding:8px 16px;border-radius:6px;text-align:center;">'
+            f'<div style="color:#c4b5fd;font-size:11px;">{_esc(str(mr["Month"]))}</div>'
+            f'<div style="color:#fff;font-size:18px;font-weight:bold;">{int(mr["Trips"])}</div>'
+            f'<div style="color:#ddd6fe;font-size:10px;">trips</div>'
+            f'</td><td style="width:8px;"></td>'
+        )
+    cards_block = f'<table cellpadding="0" cellspacing="0"><tr>{cards}</tr></table>'
+    return f"""
+      {title}
+      <p style="color:#555;margin:0 0 12px;"><b>{total}</b> trips pending settlement (unloaded &gt; 30 days ago, no settlement no.)</p>
+      <h3 style="margin:12px 0 6px;">Month-wise (by Loading Date)</h3>
+      {cards_block}
+      <p style="color:#555;font-size:13px;margin-top:12px;">📎 Full raw data ({total} trips) in the attached <b>trip_settlement_pending</b> Excel file.</p>
+    """
+
+
+# --------------------------------------------------------------------------- #
 # Email
 # --------------------------------------------------------------------------- #
-def build_email_html(hs_section: str, cn_section: str, as_of: str) -> str:
+def build_email_html(cn_section: str, hs_section: str, st_section: str, as_of: str) -> str:
+    hr = '<hr style="border:none;border-top:1px solid #e5e7eb;margin:24px 0;">'
     return f"""<html><body style="font-family:Arial,Helvetica,sans-serif;color:#111;">
       <p style="color:#555;margin:0 0 16px;">Daily pending report &nbsp;|&nbsp; As of {as_of} {IST_LABEL}</p>
       {cn_section}
-      <hr style="border:none;border-top:1px solid #e5e7eb;margin:24px 0;">
+      {hr}
       {hs_section}
+      {hr}
+      {st_section}
       <p style="color:#888;font-size:12px;margin-top:18px;">
         Automated report from the Swift Trip Log dashboard.</p>
     </body></html>"""
 
 
-def send_email(html: str, attachments: list[tuple[str, str]], subject: str) -> None:
+def send_email(html: str, attachments: list[tuple[str, bytes, str, str]], subject: str) -> None:
+    """attachments: list of (filename, data_bytes, maintype, subtype)."""
     sender = _env("EMAIL_SENDER", required=True)
     to = _recipients(_env("EMAIL_TO", required=True))
     cc = _recipients(_env("EMAIL_CC", ""))
@@ -387,14 +478,8 @@ def send_email(html: str, attachments: list[tuple[str, str]], subject: str) -> N
     msg.set_content("This report is formatted as HTML. Please view it in an HTML-capable mail client.")
     msg.add_alternative(html, subtype="html")
 
-    stamp = now_ist().strftime("%Y%m%d")
-    for name, csv_data in attachments:
-        msg.add_attachment(
-            csv_data.encode("utf-8"),
-            maintype="text",
-            subtype="csv",
-            filename=f"{name}_{stamp}.csv",
-        )
+    for filename, data, maintype, subtype in attachments:
+        msg.add_attachment(data, maintype=maintype, subtype=subtype, filename=filename)
 
     host = _env("SMTP_SERVER", "smtp.gmail.com")
     port = int(_env("SMTP_PORT", "465"))
@@ -428,24 +513,38 @@ def main() -> None:
 
     hs = fetch_pending_hs()
     cn = fetch_pending_cn()
-    hs_count, cn_count = len(hs), len(cn)
-    print(f"Pending Hire Slip: {hs_count} | Pending CN Triplogs: {cn_count}")
+    settle = fetch_pending_settlement()
+    hs_count, cn_count, settle_count = len(hs), len(cn), len(settle)
+    print(f"Pending Hire Slip: {hs_count} | Pending CN Triplogs: {cn_count} | Settlement >30d: {settle_count}")
 
     send_when_empty = _env("SEND_WHEN_EMPTY", "false").strip().lower() in ("1", "true", "yes")
-    if hs_count == 0 and cn_count == 0 and not send_when_empty:
+    if hs_count == 0 and cn_count == 0 and settle_count == 0 and not send_when_empty:
         print("Nothing pending and SEND_WHEN_EMPTY is false — skipping email.")
         return
 
-    html = build_email_html(build_hs_section(hs), build_cn_section(cn), as_of)
+    html = build_email_html(
+        build_cn_section(cn), build_hs_section(hs), build_settlement_section(settle), as_of
+    )
 
-    attachments: list[tuple[str, str]] = []
+    stamp = now_ist().strftime("%Y%m%d")
+    attachments: list[tuple[str, bytes, str, str]] = []
     if cn_count:
-        attachments.append(("pending_cn_trips", build_cn_csv(cn)))
+        attachments.append((f"pending_cn_trips_{stamp}.csv", build_cn_csv(cn).encode("utf-8"), "text", "csv"))
     if hs_count:
-        attachments.append(("pending_hire_slip", build_hs_csv(hs)))
+        attachments.append((f"pending_hire_slip_{stamp}.csv", build_hs_csv(hs).encode("utf-8"), "text", "csv"))
+    if settle_count:
+        attachments.append((
+            f"trip_settlement_pending_{stamp}.xlsx",
+            build_settlement_excel(settle),
+            "application",
+            "vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        ))
 
     date_str = now_ist().strftime("%d-%b-%Y")
-    subject = f"Pending Report — CN Triplogs: {cn_count}, Hire Slip: {hs_count} ({date_str})"
+    subject = (
+        f"Pending Report — CN Triplogs: {cn_count}, Hire Slip: {hs_count}, "
+        f"Settlement>30d: {settle_count} ({date_str})"
+    )
     send_email(html, attachments, subject)
 
 
