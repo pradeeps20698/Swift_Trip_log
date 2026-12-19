@@ -22,3 +22,10 @@ Thumbs.db
 # Logs
 *.log
 npm-debug.log*
+
+# Local report dumps / Excel temp lock files
+trip_settlement_pending_*.xlsx
+unsettled_trips_*.xlsx
+pending_*.xlsx
+pending_*.csv
+~$*
