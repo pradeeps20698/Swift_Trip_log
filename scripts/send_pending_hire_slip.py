@@ -409,8 +409,8 @@ def build_settlement_excel(df: pd.DataFrame) -> bytes:
     })
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as writer:
-        out.to_excel(writer, index=False, sheet_name="Settlement Pending")
-        ws = writer.sheets["Settlement Pending"]
+        out.to_excel(writer, index=False, sheet_name="Unsettled Trips")
+        ws = writer.sheets["Unsettled Trips"]
         for col_cells in ws.columns:
             width = max((len(str(c.value)) for c in col_cells if c.value is not None), default=10)
             ws.column_dimensions[col_cells[0].column_letter].width = min(width + 2, 45)
@@ -419,9 +419,9 @@ def build_settlement_excel(df: pd.DataFrame) -> bytes:
 
 
 def build_settlement_section(df: pd.DataFrame) -> str:
-    title = '<h2 style="margin:0 0 4px;">🧾 Trip Settlement Pending &gt; 30 days after Unloading</h2>'
+    title = '<h2 style="margin:0 0 4px;">🧾 Unsettled Trips (&gt; 30 days after Unloading)</h2>'
     if df.empty:
-        return title + '<p style="color:#15803d;font-weight:bold;">✅ No trips pending settlement beyond 30 days.</p>'
+        return title + '<p style="color:#15803d;font-weight:bold;">✅ No unsettled trips beyond 30 days.</p>'
     total = len(df)
     tmp = df.copy()
     tmp["Month"] = tmp["loading_date"].dt.to_period("M")
@@ -441,10 +441,10 @@ def build_settlement_section(df: pd.DataFrame) -> str:
     cards_block = f'<table cellpadding="0" cellspacing="0"><tr>{cards}</tr></table>'
     return f"""
       {title}
-      <p style="color:#555;margin:0 0 12px;"><b>{total}</b> trips pending settlement (unloaded &gt; 30 days ago, no settlement no.)</p>
+      <p style="color:#555;margin:0 0 12px;"><b>{total}</b> unsettled trips (unloaded &gt; 30 days ago, no settlement no.)</p>
       <h3 style="margin:12px 0 6px;">Month-wise (by Loading Date)</h3>
       {cards_block}
-      <p style="color:#555;font-size:13px;margin-top:12px;">📎 Full raw data ({total} trips) in the attached <b>trip_settlement_pending</b> Excel file.</p>
+      <p style="color:#555;font-size:13px;margin-top:12px;">📎 Full raw data ({total} trips) in the attached <b>unsettled_trips</b> Excel file.</p>
     """
 
 
@@ -538,7 +538,7 @@ def main() -> None:
         attachments.append((f"pending_hire_slip_{stamp}.csv", build_hs_csv(hs).encode("utf-8"), "text", "csv"))
     if settle_count:
         attachments.append((
-            f"trip_settlement_pending_{stamp}.xlsx",
+            f"unsettled_trips_{stamp}.xlsx",
             build_settlement_excel(settle),
             "application",
             "vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -547,7 +547,7 @@ def main() -> None:
     date_str = now_ist().strftime("%d-%b-%Y")
     subject = (
         f"Pending Report — CN Triplogs: {cn_count}, Hire Slip: {hs_count}, "
-        f"Settlement>30d: {settle_count} ({date_str})"
+        f"Unsettled Trips: {settle_count} ({date_str})"
     )
     send_email(html, attachments, subject)
 
